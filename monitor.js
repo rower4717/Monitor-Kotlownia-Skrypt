@@ -1,4 +1,4 @@
-// Monitor Kotłownia 1.3 — szybki monitoring
+// Monitor Kotłownia 1.4 — szybki monitoring
 var hosts={}, state={}, misses={}, hits={}, addresses=[];
 for(var i=1;i<=254;i++)addresses.push("192.168.2."+i);
 function refresh(){
@@ -17,7 +17,7 @@ function probe(list){
  return result;
 }
 function countHits(p){Object.keys(p).forEach(function(ip){hits[ip]=(hits[ip]||0)+1;});}
-emit("Monitor 1.3 | szybki monitoring");
+emit("Monitor 1.4 | szybki monitoring");
 emit("DHCP: pobieranie nazw...");
 refresh();
 emit("BAZA: wykrywanie urządzeń w podsieci...");
@@ -33,22 +33,47 @@ Object.keys(hits).forEach(function(ip){if(hits[ip]>=2)state[ip]=true;});
 var tracked=Object.keys(state);
 if(active()&&!tracked.length)throw Error("Brak stabilnych hostów. Sprawdź Wi-Fi.");
 if(active())emit("GOTOWY: "+tracked.length+" urządzeń. Możesz odłączać przewody.");
-var cycle=0,lastSummary=0,lastRefresh=Date.now(),lostGateway=false,gatewayMisses=0;
+var gateway="192.168.2.1";
+var gatewayKnown=Object.prototype.hasOwnProperty.call(state,gateway);
+var lastSummary=0,lastRefresh=Date.now(),lostGateway=false,gatewayMisses=0;
+var emptyScans=0,networkUnknown=false;
 while(active()){
  var started=Date.now();
  var present=probe(tracked);
  if(!active())break;
- if(state["192.168.2.1"]===true&&!present["192.168.2.1"]){
-  gatewayMisses++;
-  if(gatewayMisses>=3&&!lostGateway){
-   emit("UWAGA: router nie odpowiedział na 3 kolejne próby. Wstrzymano ocenę hostów.");
-   lostGateway=true;
+ var responding=Object.keys(present).length;
+ // Brak jakiejkolwiek odpowiedzi nie pozwala rozróżnić utraty Wi-Fi od odcięcia segmentu.
+ if(responding===0){
+  emptyScans++;
+  tracked.forEach(function(ip){misses[ip]=0;});
+  gatewayMisses=0;
+  if(emptyScans>=3&&!networkUnknown){
+   emit("UWAGA: żaden host nie odpowiada. Stan sieci nieznany — nadal skanuję.");
+   networkUnknown=true;
   }
   sleep(500);continue;
  }
- gatewayMisses=0;
- if(lostGateway){emit("POŁĄCZENIE: router ponownie dostępny.");lostGateway=false;}
- cycle++;
+ emptyScans=0;
+ if(networkUnknown){
+  emit("POŁĄCZENIE: urządzenia znów odpowiadają. Kontynuuję monitoring.");
+  networkUnknown=false;
+ }
+ // Utrata bramy nie oznacza utraty lokalnego połączenia z pozostałymi hostami.
+ if(gatewayKnown){
+  if(present[gateway]){
+   gatewayMisses=0;
+   if(lostGateway){
+    emit("POŁĄCZENIE: Kotłownia ponownie dostępna.");
+    lostGateway=false;
+   }
+  }else{
+   gatewayMisses++;
+   if(gatewayMisses>=3&&!lostGateway){
+    emit("UWAGA: Kotłownia niedostępna z telefonu. Nadal skanuję lokalne urządzenia.");
+    lostGateway=true;
+   }
+  }
+ }
  var online=0,pending=0,offline=0;
  tracked.forEach(function(ip){
   if(present[ip]){
@@ -57,15 +82,17 @@ while(active()){
    online++;
   }else if(state[ip]){
    misses[ip]=(misses[ip]||0)+1;
-   if(misses[ip]>=2){state[ip]=false;offline++;emit("ODŁĄCZYŁEŚ: "+label(ip));}
+   var threshold=ip===gateway?3:2;
+   if(misses[ip]>=threshold){state[ip]=false;offline++;emit("ODŁĄCZYŁEŚ: "+label(ip));}
    else pending++;
   }else offline++;
  });
  if(Date.now()-lastSummary>=5000){
-  emit("STAN: "+online+"/"+tracked.length+" online | "+offline+" offline"+(pending?" | "+pending+" do potwierdzenia":"")+" | skan "+((Date.now()-started)/1000).toFixed(1)+" s");
+  emit("STAN: "+online+"/"+tracked.length+" online | "+offline+" offline"+(pending?" | "+pending+" do potwierdzenia":"")+(lostGateway?" | bez Kotłowni":"")+" | skan "+((Date.now()-started)/1000).toFixed(1)+" s");
   lastSummary=Date.now();
  }
- if(Date.now()-lastRefresh>=60000){
+ // Zachowaj ostatnie znane nazwy DHCP, gdy dostęp do routera został odcięty.
+ if((!gatewayKnown||present[gateway])&&Date.now()-lastRefresh>=60000){
   try{refresh();}catch(e){emit("UWAGA: nie udało się odświeżyć DHCP.");}
   lastRefresh=Date.now();
  }
