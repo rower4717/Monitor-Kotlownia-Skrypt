@@ -1,8 +1,7 @@
-// Monitor Kotłownia 1.6 — szybki monitoring
+// Monitor Kotłownia 1.7 — szybki monitoring
 var hosts={}, state={}, misses={}, addresses=[];
 for(var i=1;i<=254;i++)addresses.push("192.168.2."+i);
-function refresh(){
- var rows=JSON.parse(leases());
+function refreshRows(rows){
  rows.forEach(function(r){
   if(/^192\.168\.2\.\d+$/.test(r.address||"")){
    var oct=Number(r.address.split(".")[3]);
@@ -10,13 +9,14 @@ function refresh(){
   }
  });
 }
+function refresh(){refreshRows(JSON.parse(leases()));}
 function label(ip){var h=hosts[ip]||{name:"Brak nazwy",mac:""};return h.name+" | "+ip+(h.mac?" | "+h.mac:"");}
 function probe(list){
  var result={};
  if(list.length)JSON.parse(scan(JSON.stringify(list))).forEach(function(ip){result[ip]=true;});
  return result;
 }
-emit("Monitor 1.6 | szybki monitoring");
+emit("Monitor 1.7 | szybki monitoring");
 emit("DHCP: pobieranie nazw...");
 refresh();
 emit("BAZA: pełne skanowanie podsieci...");
@@ -34,6 +34,9 @@ var tracked=Object.keys(state);
 if(active()&&!tracked.length)throw Error("Brak dostępnych hostów. Sprawdź Wi-Fi.");
 if(active())emit("GOTOWY: "+tracked.length+" urządzeń. Możesz odłączać przewody.");
 var gateway="192.168.2.1";
+var fast=typeof scanFast==="function";
+var asyncDhcp=typeof requestLeaseRefresh==="function"&&typeof pollLeaseRefresh==="function";
+if(!fast)emit("UWAGA: do szybkiego wykrywania potrzebny APK 2.1. Na starszym APK próby trwają dłużej.");
 var lastSummary=0,lastRefresh=Date.now(),lastFull=0,lastFullDuration=0;
 var lostGateway=false,emptyScans=0,networkUnknown=false;
 function answered(ip){
@@ -47,51 +50,46 @@ function answered(ip){
 function confirmOffline(ip){
  delete misses[ip];
  state[ip]=false;
- emit("BŁĄD: niedostępne po 10 dodatkowych próbach: "+label(ip));
+ emit("BŁĄD: niedostępne po 5 próbach: "+label(ip));
  if(ip===gateway){
   lostGateway=true;
   emit("UWAGA: Kotłownia niedostępna z telefonu. Nadal skanuję lokalne urządzenia.");
  }
 }
+function round(list){
+ if(fast)return JSON.parse(scanFast(JSON.stringify(list)));
+ var result=probe(list);
+ return {online:Object.keys(result),missed:list.filter(function(ip){return !result[ip];})};
+}
 while(active()){
- var now=Date.now();
- // Regularne skany są przeplatane z celowanymi próbami, nie czekają na zakończenie wszystkich 10.
- if(!Object.keys(misses).length||now-lastFull>=2000||networkUnknown){
-  var started=Date.now(),present=probe(tracked);
-  if(!active())break;
+ var started=Date.now(),suspects=Object.keys(misses);
+ var full=!suspects.length||started-lastFull>=500||networkUnknown;
+ var result=round(full?tracked:suspects);
+ if(!active())break;
+ if(full){
   lastFull=Date.now();lastFullDuration=lastFull-started;
-  if(Object.keys(present).length===0){
-   emptyScans++;
-   misses={};
+  // Brak jakiejkolwiek odpowiedzi nie potwierdza odłączenia poszczególnych urządzeń.
+  if(!result.online.length){
+   emptyScans++;misses={};
    if(emptyScans>=3&&!networkUnknown){
     emit("UWAGA: żaden host nie odpowiada. Stan sieci nieznany — nadal skanuję.");
     networkUnknown=true;
    }
-   sleep(500);continue;
+   sleep(100);continue;
   }
   emptyScans=0;
   if(networkUnknown){
    emit("POŁĄCZENIE: urządzenia znów odpowiadają. Kontynuuję monitoring.");
    networkUnknown=false;
   }
-  tracked.forEach(function(ip){
-   if(present[ip])answered(ip);
-   else if(state[ip]&&!Object.prototype.hasOwnProperty.call(misses,ip))misses[ip]=0;
-  });
  }
- // Wyłącznie IP podejrzane, równolegle w ramach istniejącego skanera.
- var suspects=Object.keys(misses);
- if(suspects.length){
-  var retry=probe(suspects);
-  if(!active())break;
-  suspects.forEach(function(ip){
-   if(retry[ip])answered(ip);
-   else{
-    misses[ip]++;
-    if(misses[ip]>=10)confirmOffline(ip);
-   }
-  });
- }
+ result.online.forEach(answered);
+ result.missed.forEach(function(ip){
+  if(state[ip]){
+   misses[ip]=(misses[ip]||0)+1;
+   if(misses[ip]>=5)confirmOffline(ip);
+  }
+ });
  if(Date.now()-lastSummary>=5000){
   var pending=Object.keys(misses).length,online=0,offline=0;
   tracked.forEach(function(ip){
@@ -101,9 +99,14 @@ while(active()){
   emit("STAN: "+online+"/"+tracked.length+" online | "+offline+" offline"+(pending?" | "+pending+" do potwierdzenia":"")+(lostGateway?" | bez Kotłowni":"")+" | skan "+(lastFullDuration/1000).toFixed(1)+" s");
   lastSummary=Date.now();
  }
- if(!lostGateway&&!Object.prototype.hasOwnProperty.call(misses,gateway)&&!Object.keys(misses).length&&Date.now()-lastRefresh>=60000){
-  try{refresh();}catch(e){emit("UWAGA: nie udało się odświeżyć DHCP.");}
+ if(asyncDhcp){
+  var rows=pollLeaseRefresh();
+  if(rows){try{refreshRows(JSON.parse(rows));}catch(e){emit("UWAGA: nie udało się odświeżyć DHCP.");}}
+ }
+ if(!lostGateway&&!Object.keys(misses).length&&Date.now()-lastRefresh>=60000){
+  if(asyncDhcp)requestLeaseRefresh();
+  else try{refresh();}catch(e){emit("UWAGA: nie udało się odświeżyć DHCP.");}
   lastRefresh=Date.now();
  }
- sleep(Object.keys(misses).length?250:300);
+ sleep(Object.keys(misses).length?100:200);
 }
