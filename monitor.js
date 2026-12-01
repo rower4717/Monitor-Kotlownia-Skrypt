@@ -1,4 +1,4 @@
-// Monitor Kotłownia 1.8 — szybki monitoring
+// Monitor Kotłownia 1.9 — szybki monitoring
 var hosts={}, state={}, misses={}, addresses=[];
 for(var i=1;i<=254;i++)addresses.push("192.168.2."+i);
 function refreshRows(rows){
@@ -16,7 +16,7 @@ function probe(list){
  if(list.length)JSON.parse(scan(JSON.stringify(list))).forEach(function(ip){result[ip]=true;});
  return result;
 }
-emit("Monitor 1.8 | szybki monitoring");
+emit("Monitor 1.9 | szybki monitoring");
 var timing={pingCount:5,pingTimeout:300,retryDelay:100,scanDelay:200,fullInterval:500,summaryInterval:5000,dhcpInterval:60000};
 if(typeof monitorSettings==="function"){
  var saved=JSON.parse(monitorSettings());
@@ -45,6 +45,23 @@ var asyncDhcp=typeof requestLeaseRefresh==="function"&&typeof pollLeaseRefresh==
 if(!fast)emit("UWAGA: do szybkiego wykrywania potrzebny APK 2.1. Na starszym APK próby trwają dłużej.");
 var lastSummary=0,lastRefresh=Date.now(),lastFull=0,lastFullDuration=0;
 var lostGateway=false,emptyScans=0,networkUnknown=false;
+var lastCounts="";
+function countDevices(){
+ var pending=Object.keys(misses).length,online=0,offline=0;
+ tracked.forEach(function(ip){
+  if(!state[ip])offline++;
+  else if(!Object.prototype.hasOwnProperty.call(misses,ip))online++;
+ });
+ return {online:online,offline:offline,pending:pending};
+}
+function publishCounts(counts){
+ if(typeof setDeviceCounts!=="function"||!active())return;
+ var key=networkUnknown?"unknown":[counts.online,counts.offline,counts.pending].join("/");
+ if(key===lastCounts)return;
+ setDeviceCounts(counts.online,counts.offline,counts.pending,networkUnknown);
+ lastCounts=key;
+}
+publishCounts(countDevices());
 function answered(ip){
  delete misses[ip];
  if(!state[ip]){
@@ -80,6 +97,7 @@ while(active()){
    if(emptyScans>=3&&!networkUnknown){
     emit("UWAGA: żaden host nie odpowiada. Stan sieci nieznany — nadal skanuję.");
     networkUnknown=true;
+    publishCounts(countDevices());
    }
    sleep(100);continue;
   }
@@ -96,12 +114,10 @@ while(active()){
    if(misses[ip]>=timing.pingCount)confirmOffline(ip);
   }
  });
+ var counts=countDevices();
+ publishCounts(counts);
  if(Date.now()-lastSummary>=timing.summaryInterval){
-  var pending=Object.keys(misses).length,online=0,offline=0;
-  tracked.forEach(function(ip){
-   if(!state[ip])offline++;
-   else if(!Object.prototype.hasOwnProperty.call(misses,ip))online++;
-  });
+  var pending=counts.pending,online=counts.online,offline=counts.offline;
   emit("STAN: "+online+"/"+tracked.length+" online | "+offline+" offline"+(pending?" | "+pending+" do potwierdzenia":"")+(lostGateway?" | bez Kotłowni":"")+" | skan "+(lastFullDuration/1000).toFixed(1)+" s");
   lastSummary=Date.now();
  }
