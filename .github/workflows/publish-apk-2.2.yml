@@ -1,0 +1,25 @@
+name: Publish signed APK 2.2
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-apk-2.2.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Transfer designated signed APK
+        env:
+          ARTIFACT_URL: 'https://sdmntprnortheu.oaiusercontent.com/files/00000000-30c0-81f4-b537-d5f98f5cbb0b/raw?se=2026-12-01T04%3A30%3A53Z&sp=r&sv=2026-06-06&sr=b&scid=6dd80a0a-4c61-576d-a3fb-29adf8969dd5&skoid=e32cbaad-a1eb-4299-9f16-1b364ab43781&sktid=a48cca56-e6da-484e-a814-9c849652bcb3&skt=2026-11-30T23%3A52%3A48Z&ske=2026-12-01T23%3A52%3A48Z&sks=b&skv=2026-06-06&sig=N2Lk46VYBrEMHJIvznIBrVu3hftBYfzF75Q35Pyh82E%3D'
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 "$ARTIFACT_URL" --output artifact.zip
+          echo '2d035e22edfcf0ebdc8c0c6310db0ae2eceba1ac495ccaa06484a3a94d929f76  artifact.zip' | sha256sum --check
+          unzip -j artifact.zip 'Monitor-Kotlownia-2.2-r48-a1.apk'
+      - name: Publish APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create apk-v13 Monitor-Kotlownia-2.2-r48-a1.apk --repo "$GITHUB_REPOSITORY" --target main --title "Monitor Kotłownia 2.2" --notes "Signed APK 2.2 — Options menu and configurable timing." --latest
