@@ -1,4 +1,4 @@
-// Monitor Kotłownia 1.9 — szybki monitoring
+// Monitor Kotłownia 2.0 — szybki monitoring
 var hosts={}, state={}, misses={}, addresses=[];
 for(var i=1;i<=254;i++)addresses.push("192.168.2."+i);
 function refreshRows(rows){
@@ -16,7 +16,7 @@ function probe(list){
  if(list.length)JSON.parse(scan(JSON.stringify(list))).forEach(function(ip){result[ip]=true;});
  return result;
 }
-emit("Monitor 1.9 | szybki monitoring");
+emit("Monitor 2.0 | szybki monitoring");
 var timing={pingCount:5,pingTimeout:300,retryDelay:100,scanDelay:200,fullInterval:500,summaryInterval:5000,dhcpInterval:60000};
 if(typeof monitorSettings==="function"){
  var saved=JSON.parse(monitorSettings());
@@ -45,7 +45,16 @@ var asyncDhcp=typeof requestLeaseRefresh==="function"&&typeof pollLeaseRefresh==
 if(!fast)emit("UWAGA: do szybkiego wykrywania potrzebny APK 2.1. Na starszym APK próby trwają dłużej.");
 var lastSummary=0,lastRefresh=Date.now(),lastFull=0,lastFullDuration=0;
 var lostGateway=false,emptyScans=0,networkUnknown=false;
-var lastCounts="";
+var lastCounts="",lastInventory="";
+function publishInventory(){
+ if(typeof setDeviceInventory!=="function"||!active())return;
+ var rows=tracked.slice().sort(function(a,b){return Number(a.split(".")[3])-Number(b.split(".")[3]);}).map(function(ip){
+  var h=hosts[ip]||{};
+  return {ip:ip,name:h.name||"Brak nazwy",mac:h.mac||"",status:networkUnknown?"NIEZNANY":!state[ip]?"OFFLINE":Object.prototype.hasOwnProperty.call(misses,ip)?"DO POTWIERDZENIA":"ONLINE"};
+ });
+ var json=JSON.stringify(rows);
+ if(json!==lastInventory){setDeviceInventory(json);lastInventory=json;}
+}
 function countDevices(){
  var pending=Object.keys(misses).length,online=0,offline=0;
  tracked.forEach(function(ip){
@@ -55,6 +64,7 @@ function countDevices(){
  return {online:online,offline:offline,pending:pending};
 }
 function publishCounts(counts){
+ publishInventory();
  if(typeof setDeviceCounts!=="function"||!active())return;
  var key=networkUnknown?"unknown":[counts.online,counts.offline,counts.pending].join("/");
  if(key===lastCounts)return;
@@ -123,11 +133,11 @@ while(active()){
  }
  if(asyncDhcp){
   var rows=pollLeaseRefresh();
-  if(rows){try{refreshRows(JSON.parse(rows));}catch(e){emit("UWAGA: nie udało się odświeżyć DHCP.");}}
+  if(rows){try{refreshRows(JSON.parse(rows));publishInventory();}catch(e){emit("UWAGA: nie udało się odświeżyć DHCP.");}}
  }
  if(!lostGateway&&!Object.keys(misses).length&&Date.now()-lastRefresh>=timing.dhcpInterval){
   if(asyncDhcp)requestLeaseRefresh();
-  else try{refresh();}catch(e){emit("UWAGA: nie udało się odświeżyć DHCP.");}
+  else try{refresh();publishInventory();}catch(e){emit("UWAGA: nie udało się odświeżyć DHCP.");}
   lastRefresh=Date.now();
  }
  sleep(Object.keys(misses).length?timing.retryDelay:timing.scanDelay);
