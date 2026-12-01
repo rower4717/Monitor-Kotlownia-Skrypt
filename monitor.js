@@ -1,11 +1,14 @@
-// Monitor Kotłownia 2.1 — szybki monitoring
+// Monitor Kotłownia 2.2 — szybki monitoring
 var hosts={}, state={}, misses={}, addresses=[];
 for(var i=1;i<=254;i++)addresses.push("192.168.2."+i);
 function refreshRows(rows){
  rows.forEach(function(r){
   if(/^192\.168\.2\.\d+$/.test(r.address||"")){
    var oct=Number(r.address.split(".")[3]);
-   if(oct>=1&&oct<=254)hosts[r.address]={name:r["host-name"]||r.comment||"Brak nazwy",mac:r["mac-address"]||""};
+   if(oct>=1&&oct<=254){
+    var old=hosts[r.address]||{},mac=r["mac-address"]||old.mac||"",same=!old.mac||!mac||old.mac.toUpperCase()===mac.toUpperCase();
+    hosts[r.address]={name:r["host-name"]||r.comment||(same?old.name:"")||"Brak nazwy",mac:mac};
+   }
   }
  });
 }
@@ -16,7 +19,7 @@ function probe(list){
  if(list.length)JSON.parse(scan(JSON.stringify(list))).forEach(function(ip){result[ip]=true;});
  return result;
 }
-emit("Monitor 2.1 | szybki monitoring");
+emit("Monitor 2.2 | szybki monitoring");
 var timing={pingCount:5,pingTimeout:300,retryDelay:100,scanDelay:200,fullInterval:500,summaryInterval:5000,dhcpInterval:60000};
 if(typeof monitorSettings==="function"){
  var saved=JSON.parse(monitorSettings());
@@ -79,6 +82,8 @@ function publishCounts(counts){
 }
 publishCounts(countDevices());
 diagnosticRound(null,true,false);
+// Read additional identification after baseline, without delaying monitoring.
+if(asyncDhcp&&active())requestLeaseRefresh();
 function answered(ip){
  delete misses[ip];
  if(!state[ip]){
