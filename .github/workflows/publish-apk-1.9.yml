@@ -1,0 +1,26 @@
+name: Publish signed APK 1.9
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-apk-1.9.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download designated public APK artifact
+        env:
+          ARTIFACT_URL: 'https://sdmntprnortheu.oaiusercontent.com/files/00000000-9b5c-81f4-a47d-430b9dd59967/raw?se=2026-12-01T04%3A03%3A05Z&sp=r&sv=2026-06-06&sr=b&scid=47132cc8-9acf-5265-9a70-7cce4dfd073b&skoid=e32cbaad-a1eb-4299-9f16-1b364ab43781&sktid=a48cca56-e6da-484e-a814-9c849652bcb3&skt=2026-11-30T23%3A42%3A21Z&ske=2026-12-01T23%3A42%3A21Z&sks=b&skv=2026-06-06&sig=NnZKmIVQ4rMy8NuM9Mn1TQYf0o9AijN2CC4aJkrHLlY%3D'
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 "$ARTIFACT_URL" --output artifact.zip
+          echo 'e26cb021066a2a0149d34362508737cebb07b15382b8b77b072ff23d98b5b9c6  artifact.zip' | sha256sum --check
+          unzip -j artifact.zip 'Monitor-Kotlownia-1.9-r38-a1.apk'
+      - name: Publish APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create apk-v10 Monitor-Kotlownia-1.9-r38-a1.apk --repo "$GITHUB_REPOSITORY" --target main --title "Monitor Kotłownia 1.9" --notes "Signed APK 1.9 — network launcher icon." --latest
