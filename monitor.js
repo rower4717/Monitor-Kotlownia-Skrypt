@@ -1,4 +1,4 @@
-// Monitor Kotłownia 2.2 — szybki monitoring
+// Monitor Kotłownia 2.3 — trwała lista i szybki monitoring
 var hosts={}, state={}, misses={}, addresses=[];
 for(var i=1;i<=254;i++)addresses.push("192.168.2."+i);
 function refreshRows(rows){
@@ -19,15 +19,20 @@ function probe(list){
  if(list.length)JSON.parse(scan(JSON.stringify(list))).forEach(function(ip){result[ip]=true;});
  return result;
 }
-emit("Monitor 2.2 | szybki monitoring");
+emit("Monitor 2.3 | szybki monitoring i trwała lista");
 var timing={pingCount:5,pingTimeout:300,retryDelay:100,scanDelay:200,fullInterval:500,summaryInterval:5000,dhcpInterval:60000};
 if(typeof monitorSettings==="function"){
  var saved=JSON.parse(monitorSettings());
  Object.keys(timing).forEach(function(k){if(typeof saved[k]==="number"&&isFinite(saved[k])&&saved[k]>0)timing[k]=saved[k];});
 }
 emit("STAN: alarm po "+timing.pingCount+" nieudanych pingach | limit pingu "+timing.pingTimeout+" ms | przerwa "+timing.retryDelay+" ms");
+var remembered={};
+if(typeof rememberedDevices==="function"){
+ var savedRows=JSON.parse(rememberedDevices());
+ savedRows.forEach(function(r){if(addresses.indexOf(r.ip)>=0){remembered[r.ip]=true;hosts[r.ip]={name:r.autoName||r.name||"Brak nazwy",mac:r.mac||""};}});
+}
 emit("DHCP: pobieranie nazw...");
-refresh();
+try{refresh();}catch(e){emit("UWAGA: DHCP niedostępne — skanuję zapamiętane adresy i podsieć.");}
 emit("BAZA: pełne skanowanie podsieci...");
 var first=probe(addresses);
 Object.keys(first).forEach(function(ip){state[ip]=true;});
@@ -39,16 +44,18 @@ if(active()&&candidates.length){
  Object.keys(recovered).forEach(function(ip){state[ip]=true;});
  if(Object.keys(recovered).length)emit("BAZA: dodatkowo wykryto "+Object.keys(recovered).length+" urządzeń.");
 }
+if(active()&&!Object.keys(state).length)throw Error("Brak odpowiedzi hostów. Stan sieci nieznany; lista zachowana.");
+Object.keys(remembered).forEach(function(ip){if(!state[ip]){state[ip]=true;misses[ip]=0;}});
 var tracked=Object.keys(state);
-if(active()&&!tracked.length)throw Error("Brak dostępnych hostów. Sprawdź Wi-Fi.");
-if(active())emit("GOTOWY: "+tracked.length+" urządzeń. Możesz odłączać przewody.");
+emit("BAZA: zapamiętane adresy "+Object.keys(remembered).length+" | monitorowane "+tracked.length+" | do potwierdzenia "+Object.keys(misses).length);
+if(active())emit("BAZA GOTOWA: "+tracked.length+" urządzeń; trwa weryfikacja dostępności.");
 var gateway="192.168.2.1";
 var fast=typeof scanFast==="function";
 var asyncDhcp=typeof requestLeaseRefresh==="function"&&typeof pollLeaseRefresh==="function";
 if(!fast)emit("UWAGA: do szybkiego wykrywania potrzebny APK 2.1. Na starszym APK próby trwają dłużej.");
 var lastSummary=0,lastRefresh=Date.now(),lastFull=0,lastFullDuration=0;
 var lostGateway=false,emptyScans=0,networkUnknown=false;
-var lastCounts="",lastInventory="";
+var lastCounts="",lastInventory="",readyAnnounced=false;
 function inventoryRows(forceUnknown){
  return tracked.slice().sort(function(a,b){return Number(a.split(".")[3])-Number(b.split(".")[3]);}).map(function(ip){
   var h=hosts[ip]||{};
@@ -115,7 +122,7 @@ while(active()){
   lastFull=Date.now();lastFullDuration=lastFull-started;
   // Brak jakiejkolwiek odpowiedzi nie potwierdza odłączenia poszczególnych urządzeń.
   if(!result.online.length){
-   emptyScans++;misses={};
+   emptyScans++;
    if(emptyScans>=3&&!networkUnknown){
     emit("UWAGA: żaden host nie odpowiada. Stan sieci nieznany — nadal skanuję.");
     networkUnknown=true;
@@ -140,6 +147,7 @@ while(active()){
  var counts=countDevices();
  publishCounts(counts);
  diagnosticRound(result,false,false);
+ if(!readyAnnounced&&!networkUnknown&&!counts.pending&&counts.online>0){readyAnnounced=true;emit("GOTOWY: "+tracked.length+" urządzeń. Możesz odłączać przewody.");}
  if(Date.now()-lastSummary>=timing.summaryInterval){
   var pending=counts.pending,online=counts.online,offline=counts.offline;
   emit("STAN: "+online+"/"+tracked.length+" online | "+offline+" offline"+(pending?" | "+pending+" do potwierdzenia":"")+(lostGateway?" | bez Kotłowni":"")+" | skan "+(lastFullDuration/1000).toFixed(1)+" s");
